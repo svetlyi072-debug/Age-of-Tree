@@ -300,7 +300,9 @@ impl Views {
         if let Some((mm, index)) = self.ore.as_mut() {
             if let Some(list) = index.remove(&n) {
                 for i in list {
-                    mm.set_instance_transform(i, Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::new(0.0, -100.0, 0.0)));
+                    // прячем на месте (масштаб 0), а не в угол карты: иначе растягиваются габариты и дальность видимости
+                    let at = mm.get_instance_transform(i).origin;
+                    mm.set_instance_transform(i, Transform3D::new(Basis::from_scale(Vector3::ZERO), at));
                 }
             }
         }

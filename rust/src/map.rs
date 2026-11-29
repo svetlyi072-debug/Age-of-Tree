@@ -261,7 +261,10 @@ impl Spawned {
     /// Убирает ресурс со сцены; у дерева на его месте появляется пень.
     pub fn deplete(&mut self, map: &MapData, entity: usize) {
         if let Some((model, k)) = self.instance[entity].clone() {
-            let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::new(0.0, -100.0, 0.0));
+            // прячем на его же месте (масштаб 0): если унести экземпляр в угол карты, габариты всего куска леса
+            // растягиваются до угла, Godot меряет дальность до их центра — и весь кусок вокруг вырубки переключается
+            // на упрощённые деревья дальнего плана даже у самой камеры
+            let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), map.entities[entity].transform().origin);
             if let Some(mm) = self.statics.get_mut(&model) {
                 mm.set_instance_transform(k, hidden);
             }
@@ -669,6 +672,18 @@ pub fn spawn(parent: &mut Gd<Node3D>, map: &MapData) -> Result<Spawned, String> 
             meshes.insert(stump.clone(), mesh);
         }
         let mut mm = multimesh(parent, &pool, &meshes[&stump], count, !dense, 320.0);
+        // запасные места под пни — в середине своего куска карты (не в углу карты: см. `deplete`)
+        let (ci, cj) = pool
+            .rsplit('@')
+            .next()
+            .and_then(|s| s.split_once('_'))
+            .and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))
+            .unwrap_or((0.0, 0.0));
+        let chunk = 25.0 * map.cell_size;
+        let mid = Vector3::new((ci + 0.5) * chunk, 0.0, (cj + 0.5) * chunk);
+        for k in 0..count {
+            mm.set_instance_transform(k, Transform3D::new(Basis::from_scale(Vector3::ZERO), mid));
+        }
         mm.set_visible_instance_count(0);
         out.stumps.insert(pool, mm);
     }

@@ -280,6 +280,7 @@ impl INode3D for MatchNode {
             Ok("18") => self.build_reach_script(),
             Ok("19") => self.queue_script(),
             Ok("21") => self.battle_shot_script(),
+            Ok("22") => self.fell_script(),
             Ok("4") if self.frame == 5 => {
                 // крупный план ближайшей горы с залежью; добытчики — на все её места (проверка «не бьют воздух»)
                 let w = self.world.as_mut().unwrap();
@@ -2015,6 +2016,33 @@ impl MatchNode {
                 .collect();
             godot_print!("очередь t={:.0}: склад {:.0}% | {}", w.time, built * 100.0, list.join(" | "));
         }
+    }
+
+    /// Проверка вырубки (AOT_SCRIPT=22): у шести ближайших к базе деревьев запас 1 — их срубают за один удар;
+    /// камера смотрит на это место (AOT_CAM_DIST — расстояние). Снимок (AOT_SCREENSHOT) — уже после вырубки.
+    fn fell_script(&mut self) {
+        if self.frame != 5 {
+            return;
+        }
+        let Some(w) = self.world.as_mut() else { return };
+        let start = w.players[0].start;
+        let def = rules::worker(w.players[0].faction);
+        let Some(first) = w.nearest_node(NodeKind::Tree, start, 400.0, false) else { return };
+        let at = w.nodes[first].pos;
+        let mut trees: Vec<(f32, usize)> = (0..w.nodes.len())
+            .filter(|&k| w.nodes[k].kind == NodeKind::Tree && w.nodes[k].alive())
+            .map(|k| (w.nodes[k].pos.distance_to(at), k))
+            .collect();
+        trees.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (i, &(_, n)) in trees.iter().take(6).enumerate() {
+            w.nodes[n].amount = 1;
+            let id = w.spawn_unit(0, def, w.nodes[n].pos + Vector2::new(3.0, 1.0 + i as f32 * 0.3));
+            w.command(id, Order::Gather(n));
+        }
+        let dist = std::env::var("AOT_CAM_DIST").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(22.0);
+        let mut cam = self.cam.clone().unwrap();
+        cam.bind_mut().set_view(at, 0.4, 45.0, dist);
+        godot_print!("вырубка: 6 деревьев у ({:.0}, {:.0})", at.x, at.y);
     }
 
     /// Постановочный бой для снимка (AOT_SCRIPT=21, вместе с AOT_NOAI и AOT_CINEMA): на открытом месте два строя —
