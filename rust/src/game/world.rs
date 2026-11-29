@@ -2006,9 +2006,14 @@ impl World {
             return;
         };
         let rect = self.buildings[b].as_ref().unwrap().rect();
-        let spot = self.wall_spot(rect, pos);
-        if !self.approach(id, spot, None, dt) {
-            return;
+        // сдаёт, как только стоит вплотную к складу (лодка — к порту), а не в одной точной точке: двое, пришедшие
+        // с одной стороны, метили в одну точку, раздвижка их расталкивала — и они кружили, пока один не попадёт
+        let reach = if ship { 3.5 } else { 1.2 };
+        if self.rect_gap(rect, pos) > reach {
+            let spot = self.wall_spot(rect, pos);
+            if !self.approach(id, spot, None, dt) {
+                return;
+            }
         }
         let p = &mut self.players[owner];
         p.res.add(&res.cost(amount));
@@ -2554,18 +2559,29 @@ impl World {
 
     /// Юниты не стоят друг в друге: слабое расталкивание.
     fn separate(&mut self, dt: f32) {
-        // работающие (добыча, стройка) друг друга не толкают: иначе двое у соседних зверей стада или деревьев
-        // закручивались друг вокруг друга («хоровод»); стоящего на работе толкает только тот, кто идёт мимо
-        let pos: Vec<(usize, Vector2, bool, bool)> = self
+        // Раздвигает строго в стороны друг от друга, без толчка вбок (он закручивал пару — «хоровод»).
+        // Идущего никто не толкает — иначе стоящий на пути (лодка у порта после сдачи, добытчик у склада) отбрасывал
+        // идущего назад, а сам отойти не мог (берег, здание), и тот бесконечно упирался или кружил:
+        //  - идущий и стоящий без дела: отходит стоящий; если ему некуда — идущий проходит сквозь;
+        //  - идущий и работающий (добыча, стройка): никто не толкается, идущий проходит мимо;
+        //  - оба идут: встречные и пересекающиеся проходят насквозь, попутные расходятся (не сливаются в одного);
+        //  - оба стоят: работающих не трогает, стоящего без дела рядом с работающим отодвигает, двоих без дела — обоих.
+        let pos: Vec<(usize, Vector2, bool, bool, bool, Option<Vector2>)> = self
             .units
             .iter()
             .enumerate()
-            .filter_map(|(k, u)| u.as_ref().filter(|u| u.alive()).map(|u| (k, u.pos, u.ship(), u.anim.starts_with("gather"))))
+            .filter_map(|(k, u)| {
+                u.as_ref().filter(|u| u.alive()).map(|u| {
+                    let walking = u.anim == "walk";
+                    let heading = (walking && u.vel.length() > 0.2).then(|| u.vel.normalized());
+                    (k, u.pos, u.ship(), u.anim.starts_with("gather"), walking, heading)
+                })
+            })
             .collect();
         for a in 0..pos.len() {
             for b in a + 1..pos.len() {
-                let (ka, pa, sa, wa) = pos[a];
-                let (kb, pb, sb, wb) = pos[b];
+                let (ka, pa, sa, wa, ma, ha) = pos[a];
+                let (kb, pb, sb, wb, mb, hb) = pos[b];
                 if sa != sb || (wa && wb) {
                     continue;
                 }
@@ -2573,15 +2589,21 @@ impl World {
                 let l = d.length();
                 let min = if sa { 3.0 } else { 0.9 };
                 if l < min && l > 0.001 {
-                    // расходятся, как прохожие: не только друг от друга, но и вбок (оба берут правее),
-                    // иначе встречные упираются лоб в лоб и стоят
-                    let side = Vector2::new(-d.y, d.x) / l;
-                    let push = (d / l + side * 0.8).normalized() * (min - l) * 0.5 * (dt * 8.0).min(1.0);
-                    // работающий стоит, отходит прохожий (на всю ширину)
-                    let moves: Vec<(usize, f32)> = match (wa, wb) {
+                    let push = d / l * (min - l) * 0.5 * (dt * 8.0).min(1.0);
+                    let moves: Vec<(usize, f32)> = match (ma, mb) {
+                        (true, true) => match (ha, hb) {
+                            (Some(x), Some(y)) if x.dot(y) < 0.5 => vec![],
+                            _ => vec![(ka, 1.0), (kb, -1.0)],
+                        },
+                        (true, false) if wb => vec![],
                         (true, false) => vec![(kb, -2.0)],
+                        (false, true) if wa => vec![],
                         (false, true) => vec![(ka, 2.0)],
-                        _ => vec![(ka, 1.0), (kb, -1.0)],
+                        (false, false) => match (wa, wb) {
+                            (true, false) => vec![(kb, -2.0)],
+                            (false, true) => vec![(ka, 2.0)],
+                            _ => vec![(ka, 1.0), (kb, -1.0)],
+                        },
                     };
                     for (k, s) in moves {
                         let u = self.units[k].as_mut().unwrap();

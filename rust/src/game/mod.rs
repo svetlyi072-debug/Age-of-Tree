@@ -115,6 +115,14 @@ pub struct MatchNode {
     shadow_dist: f32,
     /// Текущая граница детализации деревьев (м; −1 — пересчитать).
     lod_dist: f32,
+    /// Проверка встречного движения: где был каждый юнит 5 с назад.
+    traffic_last: Vec<Vector2>,
+    pair_close: std::collections::HashMap<usize, u32>,
+    traffic_sec: Vec<Vector2>,
+    headon_goal: Vec<Vector2>,
+    headon_done: Vec<Option<f32>>,
+    headon_land: usize,
+    jams: u32,
     /// Проверка охоты: где был каждый добытчик на прошлом замере.
     hunt_last: Vec<Vector2>,
     /// День и ночь: окружение, дневные цвета неба и солнца, текущая «ночность» (0 — день, 1 — ночь; −1 — ещё не задано).
@@ -172,6 +180,13 @@ impl INode3D for MatchNode {
             sun: None,
             shadow_dist: 0.0,
             lod_dist: -1.0,
+            traffic_last: vec![],
+            pair_close: Default::default(),
+            traffic_sec: vec![],
+            headon_goal: vec![],
+            headon_done: vec![],
+            headon_land: 0,
+            jams: 0,
             hunt_last: vec![],
             env: None,
             day_sky: Color::from_rgb(0.56, 0.62, 0.72),
@@ -281,6 +296,9 @@ impl INode3D for MatchNode {
             Ok("19") => self.queue_script(),
             Ok("21") => self.battle_shot_script(),
             Ok("22") => self.fell_script(),
+            Ok("23") => self.traffic_script(),
+            Ok("24") => self.headon_script(),
+            Ok("25") => self.dropoff_script(),
             Ok("4") if self.frame == 5 => {
                 // крупный план ближайшей горы с залежью; добытчики — на все её места (проверка «не бьют воздух»)
                 let w = self.world.as_mut().unwrap();
@@ -2015,6 +2033,240 @@ impl MatchNode {
                 .filter_map(|(&id, name)| w.units.get(id).and_then(|u| u.as_ref()).map(|u| format!("{name}: {} (в очереди {})", what(u.order), u.queue.len())))
                 .collect();
             godot_print!("очередь t={:.0}: склад {:.0}% | {}", w.time, built * 100.0, list.join(" | "));
+        }
+    }
+
+    /// Сдача груза толпой (AOT_SCRIPT=25): шесть добытчиков с деревом в одной точке в 16 м от центра города
+    /// одновременно несут груз в центр города; на картах с водой — порт у берега и четыре рыбацкие лодки с рыбой.
+    /// Печатает, за сколько секунд сдал каждый (или «не сдал» за 60 с).
+    fn dropoff_script(&mut self) {
+        let f = self.frame;
+        let Some(w) = self.world.as_mut() else { return };
+        if f == 5 {
+            self.test_ids.clear();
+            self.headon_done.clear();
+            let start = w.players[0].start;
+            let fac = w.players[0].faction;
+            let worker = rules::worker(fac);
+            let tc = (0..w.buildings.len()).find(|&b| w.building(b).is_some_and(|b| b.owner == 0 && b.def.kind == BKind::TownCenter));
+            let tc_pos = tc.map(|b| w.buildings[b].as_ref().unwrap().center(w.cell())).unwrap_or(start);
+            let from = (0..64)
+                .map(|k| {
+                    let a = k as f32 * 0.7;
+                    tc_pos + Vector2::new(a.cos(), a.sin()) * 16.0
+                })
+                .find(|p| w.grid.passable(w.grid.cell_of(*p), false))
+                .unwrap_or(tc_pos + Vector2::new(16.0, 0.0));
+            for k in 0..6 {
+                let id = w.spawn_unit(0, worker, from + Vector2::new((k % 3) as f32 * 0.5, (k / 3) as f32 * 0.5));
+                w.units[id].as_mut().unwrap().carry = Some((rules::Res::Wood, 10));
+                w.command(id, Order::Return { node: None, farm: None });
+                self.test_ids.push(id);
+            }
+            self.headon_land = self.test_ids.len();
+            // порт у ближайшего к старту берега и лодки с рыбой в 18 м от него
+            if let (Some(port), Some(boat)) =
+                (rules::building(fac, BKind::Port), rules::units(fac).iter().find(|d| d.kind == rules::Kind::FishingBoat))
+            {
+                let c0 = w.grid.cell_of(start);
+                let spot = (6..90).find_map(|r| {
+                    (0..(r * 8)).find_map(|k| {
+                        let a = k as f32 / (r * 8) as f32 * std::f32::consts::TAU;
+                        let c = (c0.0 + (a.cos() * r as f32) as i32, c0.1 + (a.sin() * r as f32) as i32);
+                        w.can_place(port, c).then_some(c)
+                    })
+                });
+                if let Some(c) = spot {
+                    if let Some(b) = w.place_building(0, port, c, true) {
+                        let pc = w.buildings[b].as_ref().unwrap().center(w.cell());
+                        let water = (0..64)
+                            .map(|k| {
+                                let a = k as f32 * 0.5;
+                                pc + Vector2::new(a.cos(), a.sin()) * 18.0
+                            })
+                            .find(|p| w.grid.passable(w.grid.cell_of(*p), true));
+                        if let Some(wp) = water {
+                            for k in 0..4 {
+                                let id = w.spawn_unit(0, boat, wp + Vector2::new(k as f32 * 1.5, 0.0));
+                                w.units[id].as_mut().unwrap().carry = Some((rules::Res::Food, 10));
+                                w.command(id, Order::Return { node: None, farm: None });
+                                self.test_ids.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+            self.headon_done = vec![None; self.test_ids.len()];
+            godot_print!("сдача: добытчиков {}, лодок {}", self.headon_land, self.test_ids.len() - self.headon_land);
+        }
+        if f > 5 && !self.test_ids.is_empty() {
+            for (i, &k) in self.test_ids.iter().enumerate() {
+                if self.headon_done[i].is_none() && w.units[k].as_ref().is_some_and(|u| u.carry.is_none()) {
+                    self.headon_done[i] = Some(w.time);
+                }
+            }
+            if std::env::var("AOT_DROP_DEBUG").is_ok() && (f - 5) % 20 == 0 {
+                let port = (0..w.buildings.len()).find(|&b| w.building(b).is_some_and(|b| b.owner == 0 && b.def.kind == BKind::Port));
+                let pc = port.map(|b| w.buildings[b].as_ref().unwrap().center(w.cell())).unwrap_or_default();
+                let boats: Vec<String> = self.test_ids[self.headon_land..]
+                    .iter()
+                    .filter_map(|&k| w.units[k].as_ref())
+                    .map(|u| format!("{:?} {} {:.1}м путь{} ({:.0},{:.0})", u.carry.map(|c| c.1), u.anim, u.pos.distance_to(pc), u.path.len(), u.pos.x, u.pos.y))
+                    .collect();
+                godot_print!("лодки t={:.0}: {}", w.time, boats.join(" | "));
+            }
+            if f == 605 {
+                let fmt = |r: &[Option<f32>]| r.iter().map(|t| t.map_or("не сдал".to_string(), |t| format!("{t:.0} с"))).collect::<Vec<_>>().join(", ");
+                let (a, b) = self.headon_done.split_at(self.headon_land);
+                godot_print!("сдача: добытчики: {}", fmt(a));
+                godot_print!("сдача: лодки: {}", fmt(b));
+            }
+        }
+    }
+
+    /// Лоб в лоб (AOT_SCRIPT=24): четыре пары добытчиков на открытом месте и четыре пары рыбацких лодок на воде
+    /// идут навстречу по одной линии (сдвиг 0–0,8 м). Печатает, за сколько секунд каждый дошёл до своей точки
+    /// (меньше метра), или «не дошёл» за 90 с — так выглядят упор лбами и хоровод.
+    fn headon_script(&mut self) {
+        let f = self.frame;
+        let Some(w) = self.world.as_mut() else { return };
+        if f == 5 {
+            self.test_ids.clear();
+            self.headon_goal.clear();
+            self.headon_done.clear();
+            let start = w.players[0].start;
+            let fac = w.players[0].faction;
+            let worker = rules::worker(fac);
+            let boat = rules::units(fac).iter().find(|d| d.kind == rules::Kind::FishingBoat);
+            // ровная полоса суши 30 м и полоса воды 40 м
+            let line_ok = |w: &World, from: Vector2, dir: Vector2, len: f32, ship: bool| {
+                (0..=(len as i32)).all(|t| {
+                    let p = from + dir * t as f32;
+                    (-2..=2).all(|o| w.grid.passable(w.grid.cell_of(p + Vector2::new(-dir.y, dir.x) * o as f32), ship))
+                })
+            };
+            let mut place = |w: &mut World, def: &'static rules::UnitDef, ship: bool, len: f32, ids: &mut Vec<usize>, goals: &mut Vec<Vector2>| {
+                for k in 0..600 {
+                    let a = k as f32 * 0.37;
+                    let from = start + Vector2::new(a.cos(), a.sin()) * (12.0 + (k / 6) as f32 * 3.0);
+                    let dir = Vector2::new((a * 1.7).cos(), (a * 1.7).sin());
+                    if !line_ok(w, from, dir, len, ship) {
+                        continue;
+                    }
+                    let side = Vector2::new(-dir.y, dir.x);
+                    for (i, off) in [0.0f32, 0.1, 0.3, 0.8].iter().enumerate() {
+                        let lane = side * (i as f32 * (if ship { 9.0 } else { 4.0 }) - 6.0);
+                        let p1 = from + lane;
+                        let p2 = from + dir * len + lane + side * *off;
+                        if !(w.grid.passable(w.grid.cell_of(p1), ship) && w.grid.passable(w.grid.cell_of(p2), ship)) {
+                            continue;
+                        }
+                        let a1 = w.spawn_unit(0, def, p1);
+                        let a2 = w.spawn_unit(0, def, p2);
+                        w.command(a1, Order::Move(p2));
+                        w.command(a2, Order::Move(p1));
+                        ids.push(a1);
+                        ids.push(a2);
+                        goals.push(p2);
+                        goals.push(p1);
+                    }
+                    return true;
+                }
+                false
+            };
+            let (mut ids, mut goals) = (vec![], vec![]);
+            let land = place(w, worker, false, 30.0, &mut ids, &mut goals);
+            let n_land = ids.len();
+            let water = boat.is_some_and(|b| place(w, b, true, 40.0, &mut ids, &mut goals));
+            godot_print!("лоб в лоб: на суше {} ({land}), на воде {} ({water})", n_land, ids.len() - n_land);
+            self.headon_land = n_land;
+            self.headon_done = vec![None; ids.len()];
+            self.test_ids = ids;
+            self.headon_goal = goals;
+        }
+        if f > 5 && !self.test_ids.is_empty() {
+            for (i, &k) in self.test_ids.iter().enumerate() {
+                if self.headon_done[i].is_none() && w.units[k].as_ref().is_some_and(|u| u.pos.distance_to(self.headon_goal[i]) < 1.0) {
+                    self.headon_done[i] = Some(w.time);
+                }
+            }
+            if f == 905 {
+                let fmt = |r: &[Option<f32>]| r.iter().map(|t| t.map_or("не дошёл".to_string(), |t| format!("{t:.0} с"))).collect::<Vec<_>>().join(", ");
+                let (a, b) = self.headon_done.split_at(self.headon_land);
+                godot_print!("лоб в лоб: добытчики: {}", fmt(a));
+                godot_print!("лоб в лоб: лодки: {}", fmt(b));
+            }
+        }
+    }
+
+    /// Проверка встречного движения (AOT_SCRIPT=23): восемь добытчиков между ближайшими деревьями и центром города —
+    /// половина идёт рубить, половина несёт дерево на склад, дальше они ходят туда-обратно по одной тропе.
+    /// Каждые 5 с: сколько юнитов «застряли» (идут, но за 5 с сдвинулись меньше чем на 2 м, рядом с другим юнитом —
+    /// так выглядит хоровод и упор лбами), сколько дерева принесли.
+    fn traffic_script(&mut self) {
+        let f = self.frame;
+        let Some(w) = self.world.as_mut() else { return };
+        if f == 5 {
+            let start = w.players[0].start;
+            let def = rules::worker(w.players[0].faction);
+            self.test_ids.clear();
+            let mut trees: Vec<(f32, usize)> = (0..w.nodes.len())
+                .filter(|&k| w.nodes[k].kind == NodeKind::Tree && w.nodes[k].alive())
+                .map(|k| (w.nodes[k].pos.distance_to(start), k))
+                .filter(|(d, _)| *d > 20.0)
+                .collect();
+            trees.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (i, &(_, n)) in trees.iter().take(4).enumerate() {
+                w.nodes[n].amount = 10_000;
+                let tp = w.nodes[n].pos;
+                let a = w.spawn_unit(0, def, start + (tp - start).normalized() * 7.0 + Vector2::new(0.0, i as f32 * 0.4));
+                w.command(a, Order::Gather(n));
+                let b = w.spawn_unit(0, def, tp + (start - tp).normalized() * 2.5);
+                w.units[b].as_mut().unwrap().carry = Some((rules::Res::Wood, 10));
+                w.command(b, Order::Return { node: Some(n), farm: None });
+                self.test_ids.push(a);
+                self.test_ids.push(b);
+            }
+            self.traffic_last = self.test_ids.iter().map(|&k| w.units[k].as_ref().unwrap().pos).collect();
+            godot_print!("встречное: {} добытчиков, дерево {}", self.test_ids.len(), w.players[0].res.wood);
+        }
+        // пары, которые идут вплотную друг к другу (до 1,5 м) 3 с и дольше: упёрлись лбами или кружатся
+        if f > 5 && (f - 5) % 10 == 0 && !self.test_ids.is_empty() {
+            let ids = self.test_ids.clone();
+            if self.traffic_sec.len() != ids.len() {
+                self.traffic_sec = ids.iter().map(|&k| w.units[k].as_ref().map_or(Vector2::ZERO, |u| u.pos)).collect();
+            }
+            for (x, &a) in ids.iter().enumerate() {
+                for (y, &b) in ids.iter().enumerate().skip(x + 1) {
+                    let (Some(ua), Some(ub)) = (w.units[a].as_ref(), w.units[b].as_ref()) else { continue };
+                    let key = x * 64 + y;
+                    // вплотную, оба идут, а за секунду почти не продвинулись (упор лбами, кружение)
+                    let slow = |u: &crate::game::world::Unit, k: usize| u.pos.distance_to(self.traffic_sec[k]) < 0.6;
+                    let close = ua.anim == "walk" && ub.anim == "walk" && ua.pos.distance_to(ub.pos) < 1.5 && slow(ua, x) && slow(ub, y);
+                    let c = self.pair_close.entry(key).or_insert(0);
+                    *c = if close { *c + 1 } else { 0 };
+                    if *c == 3 {
+                        self.jams += 1;
+                    }
+                }
+            }
+            for (x, &k) in ids.iter().enumerate() {
+                if let Some(u) = w.units[k].as_ref() {
+                    self.traffic_sec[x] = u.pos;
+                }
+            }
+        }
+        if f > 5 && (f - 5) % 50 == 0 && !self.test_ids.is_empty() {
+            let mut stuck = 0;
+            for (i, &k) in self.test_ids.iter().enumerate() {
+                let Some(u) = w.units.get(k).and_then(|u| u.as_ref()) else { continue };
+                let crowded = self.test_ids.iter().any(|&o| o != k && w.units[o].as_ref().is_some_and(|v| v.pos.distance_to(u.pos) < 3.0));
+                if u.anim == "walk" && u.pos.distance_to(self.traffic_last[i]) < 2.0 && crowded {
+                    stuck += 1;
+                }
+                self.traffic_last[i] = u.pos;
+            }
+            godot_print!("встречное t={:.0}: застряли {stuck}, заторов пар (вплотную 3+ с) {}, дерево {}", w.time, self.jams, w.players[0].res.wood);
         }
     }
 
