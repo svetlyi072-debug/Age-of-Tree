@@ -1,0 +1,84 @@
+{
+  "id": "romans",
+  "name": "Римляне",
+  "version": "0.1",
+  "author": "Age of Tree",
+  "description": "Тестовый мод: фракция римлян (легион, конница, скорпионы, онагры и таран), карты «Рим» и «Тартар» — римский ад. Модели пока скандинавские.",
+  "api": 2,
+  "factions": [
+    {
+      "id": "romans",
+      "title": "Римляне",
+      "about": "Античный Рим. Сильная тяжёлая пехота: гастатов нанимают прямо на Форуме, принципы и триарии держат строй, триарии лучшие против конницы. Велиты мечут дротики, сагиттарии бьют из луков. Эквиты — конница. Самая сильная осада: скорпион, онагр и таран. Есть стены и ворота. (Тестовый мод: модели пока скандинавские.)",
+      "base": "scandinavians",
+      "metal": "Железо",
+      "preview": "ui/romans.png",
+      "units": [
+        { "id": "colonus", "from": "gnome", "title": "Колон", "build_speed": 1.0 },
+        { "id": "hastatus", "from": "ulfsark", "title": "Гастат", "trained_in": "town_center",
+          "cost": { "food": 30, "metal": 10 }, "pop": 1, "hp": 180, "speed": 2.0, "attack": [8, 10],
+          "bonus": { "vs": "none", "value": 0 }, "armor": [0.45, 0.35, 0.95], "build_speed": 1.2 },
+        { "id": "princeps", "from": "berserker", "title": "Принцип", "trained_in": "barracks",
+          "cost": { "food": 50, "metal": 25 }, "pop": 2, "hp": 420, "speed": 2.0, "attack": [12, 15],
+          "bonus": { "vs": "none", "value": 0 }, "armor": [0.5, 0.45, 0.9] },
+        { "id": "triarius", "from": "berserker", "title": "Триарий", "trained_in": "barracks",
+          "cost": { "food": 70, "metal": 35 }, "pop": 3, "hp": 540, "speed": 1.8, "attack": [14, 17],
+          "bonus": { "vs": "cavalry", "value": 14 }, "armor": [0.6, 0.5, 0.9] },
+        { "id": "veles", "from": "axe_thrower", "title": "Велит", "trained_in": "barracks",
+          "cost": { "food": 35, "wood": 6, "metal": 10 }, "pop": 1, "hp": 150, "speed": 3.0, "attack": [9, 12],
+          "damage_type": "pierce", "bonus": { "vs": "melee_infantry", "value": 6 }, "range": 5, "accuracy": 0.75,
+          "armor": [0.15, 0.1, 0.9] },
+        { "id": "sagittarius", "from": "axe_thrower", "title": "Сагиттарий", "trained_in": "barracks",
+          "cost": { "food": 45, "wood": 8, "metal": 12 }, "pop": 2, "hp": 180, "speed": 2.5, "attack": [11, 13],
+          "damage_type": "pierce", "missile": "arrow", "bonus": { "vs": "infantry", "value": 5 }, "range": 7,
+          "accuracy": 0.85, "armor": [0.2, 0.15, 0.9] },
+        { "id": "eques", "from": "jarl", "title": "Эквит", "trained_in": "stable",
+          "cost": { "food": 80, "wood": 2, "metal": 30 }, "pop": 3, "hp": 480, "speed": 3.5, "attack": [15, 19],
+          "bonus": { "vs": "ranged", "value": 9 }, "armor": [0.45, 0.45, 0.95] },
+        { "id": "scorpio", "from": "ballista", "title": "Скорпион", "trained_in": "siege_workshop",
+          "cost": { "food": 15, "wood": 40, "stone": 5, "metal": 30 }, "pop": 2, "hp": 300, "speed": 1.2,
+          "attack": [14, 18], "damage_type": "pierce", "bonus": { "vs": "infantry", "value": 8 }, "range": 8,
+          "accuracy": 0.85, "missile": "big_bolt", "armor": [0.1, 0.9, 0.3] },
+        { "id": "onager", "from": "catapult", "title": "Онагр", "trained_in": "siege_workshop",
+          "cost": { "food": 25, "wood": 70, "stone": 20, "metal": 40 }, "pop": 4, "hp": 520, "speed": 1.0,
+          "attack": [26, 32], "damage_type": "siege", "bonus": { "vs": "buildings", "value": 14 }, "range": 11,
+          "accuracy": 0.7, "armor": [0.1, 0.95, 0.3] },
+        { "id": "aries", "from": "ballista", "title": "Таран", "trained_in": "siege_workshop",
+          "cost": { "food": 20, "wood": 120, "metal": 20 }, "pop": 3, "hp": 900, "speed": 1.0,
+          "attack": [45, 55], "damage_type": "siege", "bonus": { "vs": "buildings", "value": 20 }, "range": 0,
+          "accuracy": 1.0, "missile": "none", "armor": [0.2, 0.95, 0.3] },
+        { "id": "piscatoria", "from": "fishing_boat", "title": "Рыбацкая лодка" },
+        { "id": "trireme", "from": "longship", "title": "Трирема", "hp": 800, "attack": [16, 21], "range": 8,
+          "cost": { "wood": 160, "metal": 50 } },
+        { "id": "corbita", "from": "transport_junk", "title": "Корбита", "cost": { "wood": 60, "stone": 10, "metal": 10 } }
+      ],
+      "buildings": {
+        "great_hut": { "title": "Форум" },
+        "house": { "title": "Инсула" },
+        "wood_iron_storehouse": { "title": "Склад дерева и железа" },
+        "stone_storehouse": { "title": "Каменный склад" },
+        "barn": { "title": "Хорреум" },
+        "longhouse": { "title": "Каструм" },
+        "stable": { "title": "Конюшня легиона" },
+        "siege_workshop": { "title": "Мастерская фабров" },
+        "wall": { "title": "Стена", "hp": 900 },
+        "gate": { "title": "Ворота", "hp": 1100 },
+        "tower": { "title": "Сторожевая башня", "hp": 400 },
+        "port": { "title": "Порт" },
+        "farm": { "title": "Латифундия" }
+      }
+    }
+  ],
+  "maps": [
+    {
+      "id": "rome",
+      "title": "Рим",
+      "about": "Средиземноморье: на западе море, через всю карту петляет Тибр — рыба в реке и у берега, реку переходят по трём бродам — на севере, в середине и на юге. Восточнее реки — семь холмов. Кипарисовые рощи, оливы и пинии, виноградники, кабаны и олени, охристые горы."
+    },
+    {
+      "id": "tartarus",
+      "title": "Тартар",
+      "about": "Римский ад. Вокруг — лавовое море, середину кольцом обходит огненная река Флегетон с четырьмя перешейками, внутри — крепость Дит и много гор. Мёртвые деревья, огненные кусты, адские кабаны. Воды нет: ни рыбы, ни порта."
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+# Сборки Age of Tree под Linux и macOS (Windows собирается локально: tools/export_windows.ps1).
+# Каждая сборка: Rust-библиотека → Godot 4.5.1 + шаблоны экспорта → импорт → экспорт → запуск без окна
+# (матч на Тикале должен начаться) → архив в «Artifacts» этого запуска.
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: 4.5.1
+  GAME_VERSION: 0.1.0-beta
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Rust-библиотека (release)
+        run: |
+          cargo build --release
+          mkdir -p godot/bin target/debug
+          cp target/release/libage_of_tree.so godot/bin/
+          # редактор Godot грузит debug-путь из .gdextension — кладём ту же библиотеку и туда
+          cp target/release/libage_of_tree.so target/debug/
+
+      - name: Godot и шаблоны экспорта (кэш)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-linux
+
+      - name: Скачать Godot и шаблоны
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          curl -sSL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dir=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dir"
+          unzip -q -j -o /tmp/templates.tpz templates/linux_release.x86_64 templates/linux_debug.x86_64 templates/version.txt -d "$dir"
+          rm /tmp/templates.tpz
+
+      - name: Импорт и экспорт
+        run: |
+          mkdir -p build/linux
+          ~/godot/godot --headless --path godot --import || true
+          ~/godot/godot --headless --path godot --export-release "Linux" ../build/linux/AgeOfTree.x86_64
+          ls -la build/linux
+          test -f build/linux/AgeOfTree.x86_64 && test -f build/linux/AgeOfTree.pck && test -f build/linux/libage_of_tree.so
+
+      - name: Проверка запуском (без окна)
+        run: |
+          cd build/linux
+          mkdir -p "$RUNNER_TEMP/mods"
+          AOT_MAP=tikal AOT_MODS_DIR="$RUNNER_TEMP/mods" ./AgeOfTree.x86_64 --headless --quit-after 300 > run.log 2>&1 || true
+          cat run.log | tail -20
+          grep -q "Матч: tikal" run.log
+          ! grep -q "panic" run.log
+          rm run.log
+
+      - name: Архив
+        run: |
+          name=AgeOfTree-${GAME_VERSION}-linux-x86_64
+          mkdir -p dist/$name
+          cp build/linux/AgeOfTree.x86_64 build/linux/AgeOfTree.pck build/linux/libage_of_tree.so dist/$name/
+          chmod +x dist/$name/AgeOfTree.x86_64
+          tar -C dist -czf dist/$name.tar.gz $name
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgeOfTree-linux
+          path: dist/*.tar.gz
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Rust-библиотека (universal: Apple Silicon + Intel)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p godot/bin target/debug
+          lipo -create -output godot/bin/libage_of_tree.dylib \
+            target/aarch64-apple-darwin/release/libage_of_tree.dylib \
+            target/x86_64-apple-darwin/release/libage_of_tree.dylib
+          lipo -info godot/bin/libage_of_tree.dylib
+          cp godot/bin/libage_of_tree.dylib target/debug/
+
+      - name: Godot и шаблоны экспорта (кэш)
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-macos
+
+      - name: Скачать Godot и шаблоны
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q -o /tmp/godot.zip -d ~/godot
+          curl -sSL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dir="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dir"
+          unzip -q -j -o /tmp/templates.tpz templates/macos.zip templates/version.txt -d "$dir"
+          rm /tmp/templates.tpz
+
+      - name: Импорт и экспорт
+        run: |
+          GODOT="$HOME/godot/Godot.app/Contents/MacOS/Godot"
+          mkdir -p build/macos
+          "$GODOT" --headless --path godot --import || true
+          "$GODOT" --headless --path godot --export-release "macOS" ../build/macos/AgeOfTree.zip
+          ls -la build/macos
+          test -f build/macos/AgeOfTree.zip
+
+      - name: Подпись (ad-hoc) и проверка запуском
+        run: |
+          cd build/macos
+          rm -rf app && mkdir app && ditto -x -k AgeOfTree.zip app
+          APP=$(find app -maxdepth 1 -name "*.app" | head -1)
+          echo "приложение: $APP"
+          codesign --force --deep -s - "$APP"
+          codesign --verify --deep "$APP"
+          BIN=$(find "$APP/Contents/MacOS" -type f -perm -u+x | head -1)
+          lipo -info "$BIN" || true
+          mkdir -p "$RUNNER_TEMP/mods"
+          AOT_MAP=tikal AOT_MODS_DIR="$RUNNER_TEMP/mods" "$BIN" --headless --quit-after 300 > run.log 2>&1 || true
+          tail -20 run.log
+          grep -q "Матч: tikal" run.log
+          ! grep -q "panic" run.log
+          mkdir -p ../../dist
+          ditto -c -k --keepParent "$APP" ../../dist/AgeOfTree-${GAME_VERSION}-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgeOfTree-macos
+          path: dist/*.zip

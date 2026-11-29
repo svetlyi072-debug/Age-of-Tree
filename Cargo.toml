@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["rust"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# api-4-5: расширение грузится в Godot 4.5 и новее (по умолчанию gdext 0.5 требует 4.6).
+godot = { version = "0.5", features = ["api-4-5"] }
+
+# В debug-сборке игровой код без оптимизаций слишком медленный для RTS.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

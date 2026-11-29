@@ -1,0 +1,44 @@
+# Rust
+/target/
+
+# Godot 4
+godot/.godot/
+*.translation
+
+# Экспорт
+/build/
+/export/
+# собранная release-библиотека для экспорта (кладёт tools/export_windows.ps1)
+godot/bin/
+
+# Локальное, не для репозитория
+/build.ps1
+/CLAUDE.md
+/art/
+/screenshots/
+
+# Blender: всё это пересобирают скрипты из blender/
+blender/logs/
+blender/renders/
+blender/models/
+*.blend1
+__pycache__/
+
+# Моды: превью карт и собранные архивы (собирает tools/build_mod_romans.py)
+mods_src/**/_renders/
+mods_src/*.zip
+
+# Секреты (сейчас их нет — на будущее)
+.env
+.env.*
+*.keystore
+*.jks
+*.pem
+*.key
+credentials.json
+.claude/settings.local.json
+
+# IDE
+.idea/
+.vs/
+*.iml
