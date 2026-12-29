@@ -1158,11 +1158,7 @@ impl MatchNode {
         }
         for (k, &(p, rot, stretch, ok, post)) in info.iter().enumerate() {
             if k >= self.wall_ghosts.len() {
-                let path = if post {
-                    format!("res://assets/models/buildings/{}/wall_post/wall_post.glb", f.dir())
-                } else {
-                    def.model(f)
-                };
+                let path = if post { def.post_model(f) } else { def.model(f) };
                 let Some(node) = crate::assets::scene(&path).ok().and_then(|s| s.instantiate()) else { return };
                 let node = node.cast::<Node3D>();
                 self.base_mut().add_child(&node);

@@ -90,6 +90,8 @@ pub struct Shot {
     pub raw: f32,
     pub dmg: Dmg,
     pub from_unit: Option<usize>,
+    /// Модель снаряда из мода (None — по виду снаряда).
+    pub model: Option<&'static str>,
 }
 
 impl Shot {
@@ -1287,6 +1289,7 @@ impl World {
             raw,
             dmg,
             from_unit,
+            model: from_unit.and_then(|k| self.unit(k)).and_then(|u| u.def.shot_model),
         });
     }
 

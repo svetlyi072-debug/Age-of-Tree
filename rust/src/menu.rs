@@ -35,7 +35,7 @@ const LINKS: [(&str, (f32, f32), &str, &str); 2] = [
 ];
 const GOLD: Color = Color::from_rgb(0.91, 0.85, 0.66);
 /// Версия игры: показывается в главном меню (пусть игроки пишут её в отзывах).
-pub const VERSION: &str = "0.1.0 beta";
+pub const VERSION: &str = "0.2.0 beta";
 /// Музыка главного меню и её громкость (дБ): трек сведён громко, в меню — чуть тише.
 const MUSIC_DB: f32 = -6.0;
 
@@ -93,6 +93,8 @@ pub struct MainMenu {
     downloading: bool,
     /// Моды менялись — при выходе с экрана «Моды» меню собирается заново.
     mods_dirty: bool,
+    /// Подложка под затемнением меню: сюда кладётся картинка `menu_background` из модов.
+    bg_layer: Option<Gd<Control>>,
 }
 
 /// Элементы экрана «Моды».
@@ -150,6 +152,7 @@ impl IControl for MainMenu {
             http: None,
             downloading: false,
             mods_dirty: false,
+            bg_layer: None,
         }
     }
 
@@ -176,7 +179,15 @@ impl IControl for MainMenu {
 
     fn ready(&mut self) {
         self.base_mut().set_anchors_and_offsets_preset(LayoutPreset::FULL_RECT);
-        // за меню — живой 3D-фон (menu_scene.rs): лёгкое затемнение всего кадра и тёмная полоса
+        // картинка мода поверх 3D-фона (если включён мод с menu_background) — ниже затемнения и кнопок
+        let mut bg_layer = Control::new_alloc();
+        bg_layer.set_name("MenuBackground");
+        bg_layer.set_anchors_and_offsets_preset(LayoutPreset::FULL_RECT);
+        bg_layer.set_mouse_filter(MouseFilter::IGNORE);
+        self.base_mut().add_child(&bg_layer);
+        self.bg_layer = Some(bg_layer);
+        self.refresh_menu_background();
+        // за меню - живой 3D-фон (menu_scene.rs): лёгкое затемнение всего кадра и тёмная полоса
         // под колонкой кнопок, к краям прозрачная — бои по краям видны, надписи читаются
         let mut shade = ColorRect::new_alloc();
         shade.set_color(Color::from_rgba(0.03, 0.05, 0.04, 0.12));
@@ -466,7 +477,29 @@ impl MainMenu {
         self.team_rows.clear();
         self.mods_ui = None;
         self.mods_dirty = false;
+        self.refresh_menu_background();
         self.build_screens();
+    }
+
+    /// Показать картинку `menu_background` включённого мода поверх 3D-фона (или убрать, если мода нет).
+    fn refresh_menu_background(&mut self) {
+        let Some(mut layer) = self.bg_layer.clone() else { return };
+        for mut c in layer.get_children().iter_shared() {
+            c.queue_free();
+        }
+        let Some(path) = crate::mods::menu_background() else { return };
+        let Some(tex) = crate::assets::texture(&path) else {
+            godot_warn!("menu_background: не удалось загрузить картинку {path}");
+            return;
+        };
+        let mut img = TextureRect::new_alloc();
+        img.set_name("MenuBackgroundImage");
+        img.set_texture(&tex);
+        img.set_expand_mode(ExpandMode::IGNORE_SIZE);
+        img.set_stretch_mode(RectStretch::KEEP_ASPECT_COVERED);
+        img.set_anchors_and_offsets_preset(LayoutPreset::FULL_RECT);
+        img.set_mouse_filter(MouseFilter::IGNORE);
+        layer.add_child(&img);
     }
 
     fn show_screen(&mut self, k: usize) {
@@ -576,18 +609,30 @@ impl MainMenu {
         v.add_child(&title("Age of Tree", 72));
         v.add_child(&label(" ", 20));
         let gd = self.to_gd();
-        let items: [(&str, fn(&mut MainMenu)); 5] = [
+        let items: [(&str, fn(&mut MainMenu)); 4] = [
             ("Новая игра", |m| m.show_screen(1)),
             ("Загрузить сохранение", |m| m.show_screen(2)),
             ("Моды", |m| m.show_screen(6)),
             ("Настройки", |m| m.show_screen(3)),
-            ("Выход", |m| m.base().get_tree().quit()),
         ];
         for (text, action) in items {
             let b = button(text);
             b.signals().pressed().connect_other(&gd, move |m: &mut MainMenu| action(m));
             v.add_child(&b);
         }
+        // кнопки из модов (`menu_buttons` в mod.json) — перед «Выходом»
+        for mb in crate::mods::menu_buttons() {
+            let mut b = button(&mb.title);
+            if !mb.about.is_empty() {
+                b.set_tooltip_text(&mb.about);
+            }
+            let action = mb.action.clone();
+            b.signals().pressed().connect_other(&gd, move |m: &mut MainMenu| m.run_menu_action(&action));
+            v.add_child(&b);
+        }
+        let quit = button("Выход");
+        quit.signals().pressed().connect_other(&gd, |m: &mut MainMenu| m.base().get_tree().quit());
+        v.add_child(&quit);
         let mut ver = label(&format!("Ранний доступ · версия {VERSION}"), 18);
         ver.set_horizontal_alignment(HorizontalAlignment::CENTER);
         ver.add_theme_color_override("font_color", Color::from_rgba(1.0, 1.0, 1.0, 0.85));
@@ -868,10 +913,10 @@ impl MainMenu {
         }
     }
 
-    fn start_match(&mut self) {
-        self.save_setup();
+    /// Настройки матча по текущему выбору экрана «Новая игра».
+    fn base_config(&self) -> MatchConfig {
         let sel = |o: &Option<Gd<OptionButton>>| o.as_ref().map_or(0, |o| o.get_selected().max(0) as usize);
-        let mut config = MatchConfig {
+        MatchConfig {
             map: maps()[self.selected_map()].id.to_string(),
             faction: Faction::nth(self.faction_sel),
             opponents: sel(&self.opponents) as u32 + 1,
@@ -889,21 +934,25 @@ impl MainMenu {
                 .map(|o| profile::Behavior::ALL[(o.get_selected().max(0) as usize).min(2)])
                 .collect(),
             rules: Default::default(),
-        };
-        // режим из мода: его правила, а перемирие, день и ночь, туман — если режим их задаёт
-        if let Some(r) = sel(&self.mode).checked_sub(2).and_then(|k| crate::rules::mod_modes().get(k).cloned()) {
-            config.mode = if r.truce_min.is_some_and(|t| t > 0) { profile::Mode::Truce } else { profile::Mode::Classic };
-            if let Some(t) = r.truce_min {
-                config.truce_min = t;
-            }
-            if let Some(d) = r.daynight_min {
-                config.daynight_min = d;
-            }
-            if let Some(f) = r.fog {
-                config.fog = f;
-            }
-            config.rules = r;
         }
+    }
+
+    /// Режим из мода: его правила, а перемирие, день и ночь, туман — если режим их задаёт.
+    fn apply_mode_rules(config: &mut MatchConfig, r: crate::rules::ModeRules) {
+        config.mode = if r.truce_min.is_some_and(|t| t > 0) { profile::Mode::Truce } else { profile::Mode::Classic };
+        if let Some(t) = r.truce_min {
+            config.truce_min = t;
+        }
+        if let Some(d) = r.daynight_min {
+            config.daynight_min = d;
+        }
+        if let Some(f) = r.fog {
+            config.fog = f;
+        }
+        config.rules = r;
+    }
+
+    fn emit_start(&mut self, config: MatchConfig) {
         // запомнить выбор тумана до следующей игры
         if self.profile.fog != config.fog {
             self.profile.fog = config.fog;
@@ -911,6 +960,47 @@ impl MainMenu {
         }
         let json = serde_json::to_string(&config).unwrap_or_default();
         self.signals().start_requested().emit(&GString::from(json.as_str()));
+    }
+
+    fn start_match(&mut self) {
+        self.save_setup();
+        let mut config = self.base_config();
+        let sel = |o: &Option<Gd<OptionButton>>| o.as_ref().map_or(0, |o| o.get_selected().max(0) as usize);
+        if let Some(r) = sel(&self.mode).checked_sub(2).and_then(|k| crate::rules::mod_modes().get(k).cloned()) {
+            Self::apply_mode_rules(&mut config, r);
+        }
+        self.emit_start(config);
+    }
+
+    /// Кнопка из мода: начать матч с правилами режима `id` и текущими настройками «Новой игры».
+    fn start_mod_mode(&mut self, id: &str) {
+        let Some(r) = crate::rules::mod_modes().into_iter().find(|m| m.id == id) else {
+            godot_warn!("режим «{id}» из кнопки мода не найден");
+            return;
+        };
+        let mut config = self.base_config();
+        Self::apply_mode_rules(&mut config, r);
+        self.emit_start(config);
+    }
+
+    /// Действие кнопки главного меню из мода (`menu_buttons` в mod.json).
+    fn run_menu_action(&mut self, action: &crate::mods::MenuAction) {
+        match action {
+            crate::mods::MenuAction::Url(url) => open_url(url),
+            crate::mods::MenuAction::Screen(name) => {
+                let k = match name.as_str() {
+                    "new_game" => 1,
+                    "load" => 2,
+                    "settings" => 3,
+                    "maps" => 4,
+                    "factions" => 5,
+                    "mods" => 6,
+                    _ => return,
+                };
+                self.show_screen(k);
+            }
+            crate::mods::MenuAction::Mode(id) => self.start_mod_mode(id),
+        }
     }
 
     fn build_load(&mut self) -> Gd<Control> {

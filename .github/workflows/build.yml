@@ -10,7 +10,7 @@ on:
 
 env:
   GODOT_VERSION: 4.5.1
-  GAME_VERSION: 0.1.0-beta
+  GAME_VERSION: 0.2.0-beta
 
 jobs:
   linux:

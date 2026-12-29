@@ -739,7 +739,7 @@ impl MenuBackdrop {
         if std::env::var("AOT_MENU_DEBUG").is_ok() && matches!(missile, Missile::Boulder | Missile::BigBolt) {
             godot_print!("фон: {:?} летит {:.0} м, дуга {:.1} м", missile, dist, (dist * arc).min(7.0));
         }
-        let path = missile.model(faction);
+        let path = w.def.shot_model.map_or_else(|| missile.model(faction), str::to_string);
         let Some(mut node) = self.instance(&path) else { return };
         let k_scale = match missile {
             Missile::Stone => 1.6,

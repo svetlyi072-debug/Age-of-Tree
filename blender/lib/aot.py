@@ -209,6 +209,12 @@ class Unit:
         self.blend = REPO / "blender" / "models" / f"{name}.blend"
         self.glb = REPO / "godot" / "assets" / "models" / faction / name / f"{name}.glb"
         self.out = REPO / "blender" / "renders" / name
+        # модели для мода: AOT_MODEL_OUT=<папка мода> — модель в <папка>/models/<юнит>/, превью и .blend в <папка>/_renders/
+        mod = os.environ.get("AOT_MODEL_OUT")
+        if mod:
+            self.glb = Path(mod) / "models" / name / f"{name}.glb"
+            self.out = Path(mod) / "_renders" / name
+            self.blend = Path(mod) / "_renders" / "blend" / f"{name}.blend"
 
     # ------------------------------------------------------------------ материалы
     def mat(self, hexcol, rough=0.8):

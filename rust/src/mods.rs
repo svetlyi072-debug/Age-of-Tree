@@ -7,7 +7,7 @@
 //! каждом изменении списка; начатые матчи не меняются.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, RwLock};
 
 use godot::classes::file_access::ModeFlags;
 use godot::classes::{DirAccess, FileAccess, ZipReader};
@@ -42,6 +42,47 @@ pub struct ModInfo {
     pub files: Vec<String>,
 }
 
+/// Кнопка, добавленная модом в главное меню (`menu_buttons` в mod.json).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuButtonDef {
+    pub title: String,
+    pub about: String,
+    pub action: MenuAction,
+}
+
+/// Действие кнопки главного меню: открыть ссылку, перейти на экран меню или начать матч в режиме мода.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    Url(String),
+    Screen(String),
+    Mode(String),
+}
+
+static MENU_BUTTONS: LazyLock<RwLock<Vec<MenuButtonDef>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+static MENU_BACKGROUND: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
+
+/// Кнопки главного меню из включённых модов (в порядке модов и записей в `menu_buttons`).
+pub fn menu_buttons() -> Vec<MenuButtonDef> {
+    MENU_BUTTONS.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+fn set_menu_buttons(buttons: Vec<MenuButtonDef>) {
+    if let Ok(mut g) = MENU_BUTTONS.write() {
+        *g = buttons;
+    }
+}
+
+/// Картинка поверх 3D-фона главного меню (`menu_background` в mod.json); `None` — фон как обычно.
+pub fn menu_background() -> Option<String> {
+    MENU_BACKGROUND.read().ok().and_then(|g| g.clone())
+}
+
+fn set_menu_background(path: Option<String>) {
+    if let Ok(mut g) = MENU_BACKGROUND.write() {
+        *g = path;
+    }
+}
+
 impl ModInfo {
     /// «Название 1.0 · Автор».
     pub fn label(&self) -> String {
@@ -63,6 +104,7 @@ impl ModInfo {
         let added: usize = m.get("add_units").and_then(|v| v.as_object()).map_or(0, |o| o.values().filter_map(|a| a.as_array()).map(|a| a.len()).sum());
         let assets = self.files.iter().filter(|f| f.starts_with(&format!("{}assets/", self.root)) && !f.ends_with('/')).count()
             + n_obj("replace");
+        let menu_bg = usize::from(m.get("menu_background").and_then(|v| v.as_str()).is_some_and(|p| !p.trim().is_empty()));
         let mut parts = vec![];
         for (n, what) in [
             (n_arr("factions"), "фракций"),
@@ -71,6 +113,8 @@ impl ModInfo {
             (n_obj("buildings"), "изменённых зданий"),
             (n_arr("maps"), "карт"),
             (n_arr("modes"), "режимов"),
+            (n_arr("menu_buttons"), "кнопок меню"),
+            (menu_bg, "фон меню"),
             (assets, "заменённых файлов"),
         ] {
             if n > 0 {
@@ -404,6 +448,10 @@ fn patch_unit(def: &mut UnitDef, p: &Value, mod_id: &str, notes: &mut Vec<String
                 Some(m) => def.shot = Some(m),
                 None => bad(notes),
             },
+            "missile_model" => match v.as_str() {
+                Some(m) => def.shot_model = Some(leak(&resolve(mod_id, m))),
+                None => bad(notes),
+            },
             "build_speed" => def.build = v.as_f64().map_or(def.build, |x| x.clamp(0.0, 20.0) as f32),
             _ => bad(notes),
         }
@@ -504,6 +552,73 @@ fn worker_first(units: &mut Vec<UnitDef>) -> bool {
     }
 }
 
+/// Кнопки главного меню из раздела `menu_buttons`. Режимы кнопок `mode` проверяются по всем
+/// включённым модам (режим может быть объявлен в любом из них).
+fn parse_menu_buttons(man: &Value, modes: &[ModeRules], notes: &mut Vec<String>) -> Vec<MenuButtonDef> {
+    let Some(v) = man.get("menu_buttons") else { return vec![] };
+    let Some(arr) = v.as_array() else {
+        notes.push("menu_buttons: нужен список кнопок — пропущено".into());
+        return vec![];
+    };
+    let mut out = vec![];
+    for (i, item) in arr.iter().enumerate() {
+        let Some(o) = item.as_object() else {
+            notes.push(format!("кнопка меню №{}: нужен объект — пропущена", i + 1));
+            continue;
+        };
+        let title = o.get("title").and_then(|x| x.as_str()).map(str::trim).unwrap_or("");
+        if title.is_empty() {
+            notes.push(format!("кнопка меню №{}: пустое поле title — пропущена", i + 1));
+            continue;
+        }
+        let about = o.get("about").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let action = o.get("action").and_then(|x| x.as_str()).unwrap_or("");
+        let parsed = match action {
+            "url" => {
+                let url = o.get("url").and_then(|x| x.as_str()).map(str::trim).unwrap_or("");
+                if url.starts_with("https://") {
+                    Some(MenuAction::Url(url.to_string()))
+                } else {
+                    notes.push(format!("кнопка меню «{title}»: url должен начинаться с https:// — пропущена"));
+                    None
+                }
+            }
+            "screen" => {
+                let name = o.get("screen").and_then(|x| x.as_str()).unwrap_or("");
+                if matches!(name, "new_game" | "load" | "mods" | "settings" | "maps" | "factions") {
+                    Some(MenuAction::Screen(name.to_string()))
+                } else {
+                    notes.push(format!(
+                        "кнопка меню «{title}»: экран «{name}» не понят (new_game, load, mods, settings, maps, factions) — пропущена"
+                    ));
+                    None
+                }
+            }
+            "mode" => {
+                let mode = o.get("mode").and_then(|x| x.as_str()).unwrap_or("");
+                if modes.iter().any(|m| m.id == mode) {
+                    Some(MenuAction::Mode(mode.to_string()))
+                } else {
+                    notes.push(format!("кнопка меню «{title}»: нет режима «{mode}» — пропущена"));
+                    None
+                }
+            }
+            "" => {
+                notes.push(format!("кнопка меню «{title}»: не задано действие action — пропущена"));
+                None
+            }
+            other => {
+                notes.push(format!("кнопка меню «{title}»: действие «{other}» не понято — пропущена"));
+                None
+            }
+        };
+        if let Some(action) = parsed {
+            out.push(MenuButtonDef { title: title.to_string(), about, action });
+        }
+    }
+    out
+}
+
 /// Применить включённые моды: файлы, таблицы юнитов и зданий, фракции, карты, режимы.
 pub fn apply(mods: &mut [ModInfo]) {
     let mut overrides: HashMap<String, Src> = HashMap::new();
@@ -511,6 +626,7 @@ pub fn apply(mods: &mut [ModInfo]) {
     let mut infos: Vec<FactionInfo> = Faction::BUILTIN.iter().map(|f| f.info()).collect();
     let mut maps: Vec<MapInfo> = vec![];
     let mut modes: Vec<ModeRules> = vec![];
+    let mut menu_bg: Option<String> = None;
     let mut changed = false;
     for m in mods.iter_mut().filter(|m| m.enabled) {
         let id = m.id.clone();
@@ -537,6 +653,21 @@ pub fn apply(mods: &mut [ModInfo]) {
                     continue;
                 }
                 overrides.insert(game.clone(), Src { zip: m.file.clone(), inner: full });
+            }
+        }
+        // картинка на фон главного меню (поверх 3D-сцены)
+        if let Some(bg) = man.get("menu_background") {
+            match bg.as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                Some(p) => {
+                    let path = resolve(&id, p);
+                    let present = overrides.contains_key(&path) || (!p.starts_with("mod://") && crate::assets::exists(&path));
+                    if present {
+                        menu_bg = Some(path);
+                    } else {
+                        notes.push(format!("фон меню «{p}»: нет файла «{p}» в архиве или игре — пропущен"));
+                    }
+                }
+                None => notes.push("фон меню: menu_background должен быть путём к картинке — пропущен".into()),
             }
         }
         // новые фракции
@@ -686,6 +817,14 @@ pub fn apply(mods: &mut [ModInfo]) {
         }
         m.notes.extend(notes);
     }
+    // кнопки главного меню — после разбора всех режимов, чтобы можно было ссылаться на режим любого мода
+    let mut buttons = vec![];
+    for m in mods.iter_mut().filter(|m| m.enabled) {
+        let mut notes = vec![];
+        let parsed = parse_menu_buttons(&m.manifest, &modes, &mut notes);
+        buttons.extend(parsed);
+        m.notes.extend(notes);
+    }
     let files = overrides.len();
     crate::assets::set_overrides(overrides);
     let extra: Vec<FactionInfo> = infos.split_off(3);
@@ -693,6 +832,8 @@ pub fn apply(mods: &mut [ModInfo]) {
     crate::profile::set_factions(extra);
     crate::profile::set_maps(maps);
     rules::set_mod_modes(modes);
+    set_menu_buttons(buttons);
+    set_menu_background(menu_bg);
     if std::env::var("AOT_MODS_DIR").is_ok() {
         godot_print!(
             "моды применены: фракций {}, карт {}, режимов {}, файлов {files}",

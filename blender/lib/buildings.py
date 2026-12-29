@@ -12,6 +12,7 @@ fire0..N и smoke0..N (языки огня и дым над точками fires
 центром основания в начале координат, «фасад» смотрит в -Y.
 """
 import math
+import os
 import random
 
 import aot
@@ -134,6 +135,12 @@ class Building:
         u.out = aot.REPO / "blender" / "renders" / "buildings" / faction / name  # у фракций есть здания с одинаковыми именами
         u.glb = aot.REPO / "godot" / "assets" / "models" / "buildings" / faction / name / f"{name}.glb"
         u.blend = aot.REPO / "blender" / "models" / "buildings" / f"{faction}_{name}.blend"
+        mod = os.environ.get("AOT_MODEL_OUT")  # здания для мода (как у юнитов, см. aot.Unit)
+        if mod:
+            from pathlib import Path
+            u.glb = Path(mod) / "models" / "buildings" / name / f"{name}.glb"
+            u.out = Path(mod) / "_renders" / "buildings" / name
+            u.blend = Path(mod) / "_renders" / "blend" / f"building_{name}.blend"
         self.size, self.height, self.water = (float(size[0]), float(size[1])), float(height), water
         self.fires = [V(p) for p in fires]
         self.has_roof = roof is not None

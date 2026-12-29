@@ -24,6 +24,12 @@ FACTIONS = {
     "aztecs": (["tematlatlaque", "cuauhtli", "tlauitolque"], ["maceualtin", "cuachicqueh", "ocelotl"]),
     "chinese": (["qishe", "catapult", "beiwei", "tieqi"], ["huoqiangshou", "changqiangshou", "bubing", "noushou"]),
 }
+# мод: AOT_COLLAGE_MOD=<папка мода> — портрет фракции мода из её моделей (models/<юнит>/<юнит>.glb) в <папка>/_renders/factions
+MOD = __import__("os").environ.get("AOT_COLLAGE_MOD")
+if MOD:
+    MODELS = Path(MOD) / "models"
+    OUT = Path(MOD) / "_renders" / "factions"
+    FACTIONS = {"romans": (["scorpio", "eques", "onager"], ["sagittarius", "princeps", "hastatus", "triarius", "veles"])}
 GAP = 0.25  # зазор между соседями в ряду, м
 
 
@@ -39,7 +45,7 @@ def clear_scene():
 
 def import_unit(faction, uid):
     """Импорт glb юнита: все его объекты под одним пустым корнем; поза — первый кадр клипа idle."""
-    path = MODELS / faction / uid / f"{uid}.glb"
+    path = (MODELS / uid if MOD else MODELS / faction / uid) / f"{uid}.glb"
     before = set(bpy.data.objects)
     acts_before = set(bpy.data.actions)
     bpy.ops.import_scene.gltf(filepath=str(path))

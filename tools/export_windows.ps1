@@ -33,4 +33,4 @@ if (-not (Test-Path (Join-Path $out 'age_of_tree.dll'))) { Write-Host 'Вним�
 Get-ChildItem $out | Select-Object Name, Length
 # игрокам отдаём один файл — графический установщик (папка build\AgeOfTree остаётся промежуточной)
 & (Join-Path $root 'tools\installer\build_installer.ps1')
-Write-Host "Готово: build\AgeOfTree-0.1.0-beta-Setup.exe" -ForegroundColor Green
+Write-Host "Готово: build\AgeOfTree-0.2.0-beta-Setup.exe" -ForegroundColor Green

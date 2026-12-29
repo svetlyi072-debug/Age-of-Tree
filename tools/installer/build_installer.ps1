@@ -3,7 +3,7 @@
 # Потом этот скрипт: .\tools\installer\build_installer.ps1
 # Результат: build\AgeOfTree-<версия>-Setup.exe — его и отдаём игрокам. Компилятор C# (csc.exe) есть в Windows.
 param(
-    [string]$Version = '0.1.0-beta'
+    [string]$Version = '0.2.0-beta'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

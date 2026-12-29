@@ -228,6 +228,8 @@ pub struct UnitDef {
     pub build: f32,
     /// Снаряд, заданный модом: None — как у юнита-основы, Some(None) — бьёт вблизи.
     pub shot: Option<Option<Missile>>,
+    /// Модель снаряда, заданная модом (иначе — по виду снаряда и фракции, см. `Missile::model`).
+    pub shot_model: Option<&'static str>,
 }
 
 impl UnitDef {
@@ -302,6 +304,7 @@ macro_rules! unit {
             model_path: None,
             build: 0.0,
             shot: None,
+            shot_model: None,
         }
     };
 }
@@ -426,6 +429,14 @@ impl BuildingDef {
             return p.to_string();
         }
         format!("res://assets/models/buildings/{0}/{1}/{1}.glb", f.dir(), self.id)
+    }
+
+    /// Модель столба стены: рядом с моделью участка стены (мод со своей стеной — и столб свой).
+    pub fn post_model(&self, f: Faction) -> String {
+        if let Some(i) = self.model_path.and_then(|p| p.rfind("/wall/wall.glb")) {
+            return format!("{}/wall_post/wall_post.glb", &self.model_path.unwrap()[..i]);
+        }
+        format!("res://assets/models/buildings/{}/wall_post/wall_post.glb", f.dir())
     }
 }
 

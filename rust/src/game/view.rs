@@ -166,7 +166,7 @@ impl Views {
     pub fn add_building(&mut self, w: &World, id: usize) {
         let Some(b) = w.building(id) else { return };
         let f = w.players[b.owner].faction;
-        let path = if b.post { format!("res://assets/models/buildings/{}/wall_post/wall_post.glb", f.dir()) } else { b.def.model(f) };
+        let path = if b.post { b.def.post_model(f) } else { b.def.model(f) };
         let wall = matches!(b.def.kind, crate::rules::BKind::Wall | crate::rules::BKind::Gate);
         let side = b.def.size as f32 * w.cell();
         if let Some(mut a) = self.make_actor(&path, 1.0, b.owner) {
@@ -460,7 +460,7 @@ impl Views {
                 continue; // ещё замах
             }
             if !self.shots.contains_key(&s.id) {
-                let path = s.missile.model(w.players[s.owner].faction);
+                let path = s.model.map_or_else(|| s.missile.model(w.players[s.owner].faction), str::to_string);
                 let Some(scene) = self.scene(&path) else { continue };
                 let Some(node) = scene.instantiate() else { continue };
                 let mut node = node.cast::<Node3D>();
